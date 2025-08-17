@@ -1,0 +1,153 @@
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+
+model SuperAdmin {
+  id        String   @id @default(uuid())
+  name      String
+  email     String   @unique
+  password  String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  assignedClinicModules ClinicModule[] @relation("SuperAdminAssigner")
+  createdClinics        Clinic[]       @relation("SuperAdminCreator")
+}
+
+
+model Clinic {
+  id        String   @id @default(uuid())
+  name      String
+  slug      String   @unique
+  country   String
+  timezone  String   @default("UTC")
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Audit (optional)
+  createdBy String?
+  creator   SuperAdmin? @relation("SuperAdminCreator", fields: [createdBy], references: [id], onDelete: SetNull)
+
+  // Relations
+  users   User[]
+  roles   ClinicRole[]
+  modules ClinicModule[]
+}
+
+
+model User {
+  id        String   @id @default(uuid())
+  clinicId  String
+  roleId    String
+  name      String
+  email     String
+  password  String
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  clinic Clinic     @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+  role   ClinicRole @relation(fields: [roleId], references: [id], onDelete: Restrict)
+
+  @@unique([clinicId, email]) // same email can exist in another clinic
+  @@index([clinicId])
+  @@index([roleId])
+}
+
+
+model ClinicRole {
+  id          String   @id @default(uuid())
+  clinicId    String
+  name        String // e.g., "Doctor", "Nurse", "Front Desk"
+  description String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  clinic      Clinic           @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+  users       User[]
+  permissions RolePermission[]
+
+  @@unique([clinicId, name]) // "Doctor" can repeat across clinics, not inside one
+  @@index([clinicId])
+}
+
+//// 5️⃣ Global Modules (4-level hierarchy)
+/// level: 1=Dashboard, 2=Module, 3=SubModule, 4=Feature
+model Module {
+  id           String  @id @default(uuid())
+  name         String
+  description  String?
+  level        Int
+  parentId     String?
+  route        String? // optional UI routing hint
+  feature      String? // optional feature label for level=4
+  existingRole String? // optional (legacy/UI mapping)
+  possibleRole String? // optional (legacy/UI mapping)
+  // NOTE: permissions per clinic-role live in RolePermission
+
+  createdAt DateTime @default(now())
+
+  // Self-relation for hierarchy
+  parent   Module?  @relation("ModuleHierarchy", fields: [parentId], references: [id], onDelete: Cascade)
+  children Module[] @relation("ModuleHierarchy")
+
+  // Mappings to clinics
+  clinics     ClinicModule[]
+  // Per-role permissions (indirectly tenant-scoped)
+  permissions RolePermission[]
+
+  @@unique([name, level, parentId]) // prevents duplicate siblings
+  @@index([level])
+  @@index([parentId])
+}
+
+//// 6️⃣ Which Modules a Clinic Has
+model ClinicModule {
+  id         String   @id @default(uuid())
+  clinicId   String
+  moduleId   String
+  assignedBy String // SuperAdmin.id
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  clinic   Clinic     @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+  module   Module     @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+  assigner SuperAdmin @relation("SuperAdminAssigner", fields: [assignedBy], references: [id], onDelete: Restrict)
+
+  @@unique([clinicId, moduleId]) // same module not assigned twice to same clinic
+  @@index([clinicId])
+  @@index([moduleId])
+}
+
+//// 7️⃣ Role ↔ Module Permissions (tenant-scoped via role)
+model RolePermission {
+  id        String   @id @default(uuid())
+  roleId    String
+  moduleId  String
+  canView   Boolean  @default(false)
+  canCreate Boolean  @default(false)
+  canEdit   Boolean  @default(false)
+  canDelete Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  role   ClinicRole @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  module Module     @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+
+  @@unique([roleId, moduleId]) // one permission row per role+module
+  @@index([roleId])
+  @@index([moduleId])
+}
+
+
+
+
+
